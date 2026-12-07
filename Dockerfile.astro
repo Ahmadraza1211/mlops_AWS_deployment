@@ -1,0 +1,6 @@
+# Astro Airflow image (Milestone 1).
+# The root `Dockerfile` is the FastAPI service (required by the assignment),
+# so Airflow is built from this file and started with a prebuilt image:
+#   docker build -f Dockerfile.astro -t propval-airflow:3.4-1 .
+#   astro dev start --image-name propval-airflow:3.4-1
+FROM astrocrpublic.azurecr.io/runtime:3.4-1

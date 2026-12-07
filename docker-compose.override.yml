@@ -1,0 +1,21 @@
+# Astro CLI merges this file into its generated docker-compose.
+# Mount data/ and artifacts/ so DAG outputs (promoted champion, batch predictions,
+# batch_stats.json) are written straight to the host project folder and shared
+# with the FastAPI service, instead of living only inside the container.
+services:
+  scheduler:
+    volumes:
+      - ./data:/usr/local/airflow/data:rw
+      - ./artifacts:/usr/local/airflow/artifacts:rw
+  dag-processor:
+    volumes:
+      - ./data:/usr/local/airflow/data:rw
+      - ./artifacts:/usr/local/airflow/artifacts:rw
+  triggerer:
+    volumes:
+      - ./data:/usr/local/airflow/data:rw
+      - ./artifacts:/usr/local/airflow/artifacts:rw
+  api-server:
+    volumes:
+      - ./data:/usr/local/airflow/data:rw
+      - ./artifacts:/usr/local/airflow/artifacts:rw
