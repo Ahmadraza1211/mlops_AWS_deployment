@@ -1,0 +1,27 @@
+# PropVal Analytics — shared by THREE environments:
+#   1. Astro Airflow image  (Dockerfile.astro -> astrocrpublic.azurecr.io/runtime:3.4-1, Python 3.14)
+#   2. FastAPI container    (Dockerfile       -> python:3.12.3-slim)
+#   3. Local dev venv       (Python 3.12)
+#
+# IMPORTANT: fastapi / pydantic / uvicorn / starlette are pinned to the SAME versions
+# that Astro Runtime 3.4-1 ships (Airflow 3's own API server runs on FastAPI).
+# Pinning older versions here would downgrade Airflow's web stack inside the Astro
+# image and break the build (pydantic 2.11.7 has no Python 3.14 wheel).
+# Previously (Milestone 2 draft): fastapi==0.141.1, uvicorn==0.52.1, pydantic==2.11.7, streamlit==1.68.0
+
+# Core ML Dependencies (Milestone 1)
+numpy==2.4.4
+pandas==3.0.2
+scikit-learn==1.9.1
+joblib==1.6.0
+
+# FastAPI Serving + Test Client (Milestone 2) — aligned with Astro Runtime 3.4-1
+fastapi==0.162.2
+starlette==1.10.0
+pydantic==2.14.3
+uvicorn==0.54.0
+python-dotenv==1.2.4
+httpx==0.28.1
+
+# Streamlit frontend dependencies live in frontend/requirements.txt
+# (frontend runs only on the laptop; keeps the Airflow + API images lean).

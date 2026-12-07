@@ -1,0 +1,4 @@
+# Slim Streamlit frontend (runs locally only; talks to FastAPI over HTTP).
+# Install: pip install -r requirements.txt -r frontend/requirements.txt
+streamlit==1.68.0
+httpx==0.28.1
