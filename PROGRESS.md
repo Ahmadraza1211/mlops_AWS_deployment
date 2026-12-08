@@ -350,7 +350,130 @@ Get-Content artifacts/prediction_log.jsonl -Tail 3
 - [ ] Remove or ignore `dags/exampledag.py` (Astro sample DAG) so the Airflow UI shows only your two DAGs.
 - [ ] Commit Milestone 2 (the assignment asks for at least one meaningful commit per milestone). Check `git status` first: no `.env`, CSVs or `.joblib` files.
 
-## Milestone 3: Cloud Deployment (AWS Free Tier) — *Pending*
-- [ ] Implement `aws/sagemaker_train.py` and deploy Serverless Inference Endpoint.
-- [ ] Deploy containerized FastAPI to EC2 (`t3.micro`).
-- [ ] Implement `aws/lambda_function.py` + Function URL proxy, then tear down all AWS resources.
+## Milestone 3: Cloud Deployment (AWS Free Tier) — **3-Part Plan**
+
+- **Part 1 (Task 6):** Amazon SageMaker AI Managed Training & Serverless Inference (`aws/sagemaker_train.py`) — **Completed**
+- **Part 2 (Task 7):** Containerized FastAPI Deployment on Amazon EC2 (`t3.micro`) — **Code Ready (Added `boto3==1.44.20` to `requirements.txt`)**
+- **Part 3 (Task 8):** Serverless Proxy on AWS Lambda (`aws/lambda_function.py`), Cost Teardown & Written Analysis — **Code Ready**
+
+---
+
+### Part 1: Amazon SageMaker AI Training & Serverless Inference (`aws/sagemaker_train.py`)
+
+1. **What Was Implemented (`aws/sagemaker_train.py`):**
+   - `build_winning_pipeline()` + `train()`: Trains `HistGradientBoostingRegressor` (`max_iter=300, learning_rate=0.06, max_depth=10, l2_regularization=0.1, random_state=42`) on `SM_CHANNEL_TRAIN` and saves `model.joblib` to `SM_MODEL_DIR`.
+   - SageMaker inference handlers: `model_fn`, `input_fn`, `predict_fn`, `output_fn` (accepting `{"instances": [{...}]}` and returning `{"predictions": [...]}`).
+   - Verified locally: `Holdout Eval -> RMSE: 0.4517 | MAE: 0.3016 | R2: 0.8500` and handler output `{"predictions": [4.3307]}`.
+
+2. **What to Do on AWS Console (Step-by-Step):**
+   - **Step A — Open SageMaker AI Notebook Instance (Free Tier):**
+     1. Log into AWS Console → select your region (e.g., `us-east-1`) → open **Amazon SageMaker AI** → **Notebook instances** → **Create notebook instance**.
+     2. Name: `propval-notebook`, Instance type: **`ml.t3.medium`** (Free Tier eligible), IAM Role: **Create a new role** (allow access to any S3 bucket).
+     3. Wait until status is **`InService`**, then click **Open JupyterLab**.
+   - **Step B — Upload Files & Run Training + Serverless Deployment:**
+     1. Upload `aws/sagemaker_train.py`, `data/baseline_train.csv`, and `data/new_batch.csv` into JupyterLab.
+     2. Run a notebook cell using the SageMaker Python SDK (`SKLearn` estimator + `ServerlessInferenceConfig(memory_size_in_mb=2048, max_concurrency=2)`).
+   - **Step C — Verify with `boto3` (`sagemaker-runtime.invoke_endpoint`) & Capture Screenshot (a):**
+     - Save **Screenshot (a):** SageMaker Console showing Endpoint status **`InService`** + notebook/terminal output from `boto3.client("sagemaker-runtime").invoke_endpoint(...)` returning `{"predictions": [...]}`.
+     - Record the **cold/first request latency** and **warm request latency** for Table 3!
+     - *(Keep the endpoint briefly if you are moving straight to Part 2 EC2 integration; delete it immediately after Part 3 or whenever you pause work to avoid charges.)*
+
+---
+
+### Part 2: Containerized FastAPI Deployment on Amazon EC2 (`t3.micro`)
+
+1. **Code Updates:**
+   - `requirements.txt`: Added `boto3==1.44.20` so the FastAPI Docker container on EC2 can invoke SageMaker when `INFERENCE_MODE=sagemaker`.
+   - `app/main.py`: Already supports `INFERENCE_MODE=local` and `INFERENCE_MODE=sagemaker` (using `SAGEMAKER_ENDPOINT_NAME` and `AWS_REGION`).
+
+2. **What to Do on AWS Console (EC2 Launch & Security Group):**
+   - **Step A — Launch EC2 Instance:**
+     1. Open **AWS Console → EC2 → Launch instance** (in the **same region** as your SageMaker endpoint, e.g., `us-east-1`).
+     2. **Name:** `propval-ec2-api`
+     3. **AMI:** **Ubuntu Server 24.04 LTS (HVM)** (Free Tier eligible).
+     4. **Instance type:** **`t3.micro`** (Free Tier eligible).
+     5. **Key pair:** Create a new `.pem` key pair (e.g. `propval-key.pem`) and save it safely outside Git (never commit `.pem`!).
+     6. **Network settings (Security Group):**
+        - Allow **SSH (TCP 22)** from **My IP**.
+        - Add Custom TCP rule: **TCP 8000** from **Anywhere (`0.0.0.0/0`)** (needed so your laptop and AWS Lambda can reach FastAPI).
+     7. **IAM Role (Recommended for SageMaker):** Under **Advanced details → IAM instance profile**, attach an IAM role with `AmazonSageMakerFullAccess` (or `sagemaker:InvokeEndpoint` permission) so you never put AWS keys in Git or `.env`!
+     8. Click **Launch instance** and copy the **Public IPv4 address** (`<EC2_PUBLIC_IP>`).
+
+3. **SSH into EC2, Install Docker & Deploy Container:**
+   ```powershell
+   # From your Windows PowerShell (where propval-key.pem is saved):
+   ssh -i "propval-key.pem" ubuntu@<EC2_PUBLIC_IP>
+   ```
+   Inside EC2 (`ubuntu@...`):
+   ```bash
+   sudo apt-get update && sudo apt-get install -y docker.io git
+   sudo usermod -aG docker ubuntu
+   newgrp docker
+
+   git clone https://github.com/<YOUR_USERNAME>/propval-mlops-a03.git
+   cd propval-mlops-a03
+
+   # Generate data + Champion v1.0 (or scp your promoted artifacts/champion/ from laptop)
+   docker build -t propval-api:1.0 .
+   ```
+   *(Note: Since `artifacts/champion/model.joblib` is gitignored, copy your promoted `artifacts/champion/` and `artifacts/batch_stats.json` from your laptop to EC2 using `scp` before `docker build`:)*
+   ```powershell
+   # Run from Windows PowerShell:
+   scp -i "propval-key.pem" -r artifacts/champion ubuntu@<EC2_PUBLIC_IP>:~/propval-mlops-a03/artifacts/
+   scp -i "propval-key.pem" artifacts/batch_stats.json ubuntu@<EC2_PUBLIC_IP>:~/propval-mlops-a03/artifacts/
+   ```
+   - **Test 1 — EC2 FastAPI (Local Mode) for Table 3:**
+     ```bash
+     docker run -d --name propval-api -p 8000:8000 -e INFERENCE_MODE=local propval-api:1.0
+     ```
+     Verify from laptop: `python client/test_client.py --base-url http://<EC2_PUBLIC_IP>:8000`
+   - **Test 2 — EC2 FastAPI (SageMaker Mode) for Screenshot (b) & Table 3:**
+     ```bash
+     docker stop propval-api && docker rm propval-api
+     docker run -d --name propval-api -p 8000:8000 \
+       -e INFERENCE_MODE=sagemaker \
+       -e SAGEMAKER_ENDPOINT_NAME=propval-serverless-endpoint \
+       -e AWS_REGION=us-east-1 \
+       propval-api:1.0
+     ```
+     Open `http://<EC2_PUBLIC_IP>:8000/docs` in your browser and run from your laptop:
+     ```powershell
+     python client/test_client.py --base-url http://<EC2_PUBLIC_IP>:8000
+     ```
+     Confirm `/predict` returns `"inference_source": "sagemaker"`.
+   - **Screenshot (b):** EC2 instance summary, Security Group inbound rules (ports 22 & 8000), `docker ps` on EC2, and `client/test_client.py` output from your laptop targeting `http://<EC2_PUBLIC_IP>:8000`.
+
+---
+
+### Part 3: AWS Lambda Proxy, Cost Teardown & Written Analysis
+
+1. **What Was Implemented (`aws/lambda_function.py`):**
+   - Uses Python standard library only (`urllib.request`, `json`, `time`, `os`, `base64`).
+   - Reads `EC2_API_URL`, validates all 8 housing keys (returning **HTTP 400** if missing), forwards valid payloads to `<EC2_API_URL>/predict`, logs status & round-trip latency to CloudWatch Logs, and returns the combined JSON response.
+
+2. **What to Do on AWS Console (Lambda + Function URL):**
+   1. Open **AWS Console → AWS Lambda → Create function**.
+   2. **Name:** `propval-proxy`, **Runtime:** `Python 3.12` (or `3.13`).
+   3. Paste the contents of `aws/lambda_function.py` into `lambda_function.py` and click **Deploy**.
+   4. Go to **Configuration → Environment variables → Edit**:
+      - Key: `EC2_API_URL` | Value: `http://<EC2_PUBLIC_IP>:8000` (no trailing slash).
+   5. Go to **Configuration → Function URL → Create function URL**:
+      - **Auth type:** `NONE` → Save and copy the **Function URL** (`https://<id>.lambda-url.<region>.on.aws/`).
+
+3. **Verify from Local Terminal & Capture Screenshot (c):**
+   ```powershell
+   # Valid request (also note Cold/First vs Warm latency for Table 3):
+   curl.exe -X POST "https://<LAMBDA_FUNCTION_URL>/" -H "Content-Type: application/json" -d "{\"MedInc\":8.3252,\"HouseAge\":41.0,\"AveRooms\":6.9841,\"AveBedrms\":1.0238,\"Population\":322.0,\"AveOccup\":2.5556,\"Latitude\":37.88,\"Longitude\":-122.23}"
+
+   # Invalid request (missing fields -> expects HTTP 400):
+   curl.exe -i -X POST "https://<LAMBDA_FUNCTION_URL>/" -H "Content-Type: application/json" -d "{\"MedInc\":8.3252}"
+   ```
+   - Open **Lambda → Monitor → View CloudWatch logs** to see the logged `STATUS=200 | latency_ms=...` and `STATUS=400`.
+   - **Screenshot (c):** `curl` valid + invalid responses and the CloudWatch execution log.
+
+4. **Mandatory Cost Teardown & Screenshot (d):**
+   Immediately after capturing all screenshots:
+   1. **SageMaker:** Delete `propval-serverless-endpoint` (and delete endpoint config/model if desired, and ensure `propval-notebook` is Stopped/Deleted).
+   2. **Lambda:** Delete the Function URL (or delete `propval-proxy`).
+   3. **EC2:** Stop or Terminate `propval-ec2-api`.
+   - **Screenshot (d):** AWS Console showing SageMaker endpoint deleted and EC2 instance stopped/terminated.

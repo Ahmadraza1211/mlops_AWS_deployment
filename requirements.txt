@@ -16,12 +16,16 @@ scikit-learn==1.9.1
 joblib==1.6.0
 
 # FastAPI Serving + Test Client (Milestone 2) — aligned with Astro Runtime 3.4-1
+# Previously (Milestone 2): did not include boto3
 fastapi==0.162.2
 starlette==1.10.0
 pydantic==2.14.3
 uvicorn==0.54.0
 python-dotenv==1.2.4
 httpx==0.28.1
+
+# AWS SageMaker Runtime Integration on EC2 (Milestone 3 Part 2)
+boto3==1.44.20
 
 # Streamlit frontend dependencies live in frontend/requirements.txt
 # (frontend runs only on the laptop; keeps the Airflow + API images lean).
