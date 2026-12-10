@@ -171,3 +171,50 @@ data/ artifacts/ generated at runtime (git-ignored except .gitkeep)
 Dockerfile       FastAPI image       Dockerfile.astro   Airflow image
 docker-compose.override.yml          mounts data/ + artifacts/ into Airflow
 ```
+
+(a) Uvicorn Server Logs & Swagger UI (/docs)
+Terminal: Terminal 1 (PowerShell in Assignment03_MLOps/)
+Command:
+powershell
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+Browser URL: http://127.0.0.1:8000/docs
+Description & Why:
+a1_uvicorn_startup.png: Shows Uvicorn starting up and FastAPI's lifespan context manager loading the promoted Champion model (artifacts/champion/model.joblib) and metadata (artifacts/champion/metrics.json) into memory once at startup, failing fast if missing.
+a2_swagger_docs_endpoints.png & a3_swagger_predict_try_it_out.png: Displays the auto-generated OpenAPI/Swagger UI confirming all six required endpoints (GET /health, POST /predict, POST /predict/batch, GET /model/info, GET /stats, POST /model/reload) and Pydantic v2 schema validation.
+a4_uvicorn_request_logs.png: Confirms live HTTP 200 OK and 422 Unprocessable Entity responses served by Uvicorn.
+(b) Slim Streamlit Frontend & Four Manual Test Cases
+Terminal: Terminal 2 (while Terminal 1 FastAPI is running)
+Command:
+powershell
+streamlit run frontend/app.py --server.port 8501
+Browser URL: http://localhost:8501
+Description & Why:
+b0_streamlit_terminal.png: Confirms the decoupled Streamlit frontend is running independently on port 8501 and communicating strictly with FastAPI over HTTP (API_BASE_URL=http://127.0.0.1:8000) without importing joblib.
+b1_frontend_valid_prediction.png (Test a — Valid Prediction): Submitting valid California Housing features calls POST /predict and displays the predicted median house value, active model_version, latency_ms, and inference_source: local.
+b2_frontend_invalid_422.png (Test b — Invalid Input / 422 Handling): Submitting an out-of-range feature (MedInc <= 0) triggers FastAPI's Pydantic v2 validation, returning HTTP 422 and displaying a clean error message in the UI.
+b3_frontend_stats_card.png (Test c — Live Stats & Batch Summary): Fetches GET /model/info and GET /stats to verify that the live total_predictions_served counter increments alongside the Airflow artifacts/batch_stats.json summary.
+b4_frontend_reload_champion.png (Test d — Hot Reload): Clicking Reload Champion Model calls POST /model/reload, reloading the Champion model and metadata from disk into memory without restarting Uvicorn.
+(c) Automated Client Verification & Async Audit Log
+Terminal: Terminal 3 (while Terminal 1 FastAPI is running)
+Commands:
+powershell
+python client/test_client.py --base-url http://127.0.0.1:8000
+Get-Content artifacts/prediction_log.jsonl -Tail 5
+Description & Why:
+c_test_client_all_pass.png: Executes automated end-to-end checks against /health, /model/info, three valid /predict calls, one invalid /predict call (asserting HTTP 422), /predict/batch (3 records), /stats, and /model/reload, printing ALL CHECKS PASSED with status codes and latencies.
+c2_async_audit_log.png: Verifies that FastAPI BackgroundTasks asynchronously appended JSON audit entries (timestamp, endpoint, model_version, latency_ms, predicted_value / batch_size) to artifacts/prediction_log.jsonl without blocking HTTP responses.
+(d) Lean Non-Root Docker Container Verification
+Terminals: Terminal 1 (build & run container after stopping local Uvicorn) and Terminal 2 (send requests to container)
+Commands:
+Terminal 1 (Build & Run):
+powershell
+docker build -t propval-api:1.0 .
+docker run --rm -p 8000:8000 --name propval-api-test propval-api:1.0
+Terminal 2 (Verify Container):
+powershell
+$body = python -c "from sklearn.datasets import fetch_california_housing; import json; d=fetch_california_housing(); print(json.dumps(dict(zip(d.feature_names, map(float, d.data[0])))))"
+Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post -ContentType "application/json" -Body $body
+python client/test_client.py --base-url http://127.0.0.1:8000
+Description & Why:
+d1_docker_build.png & d2_docker_container_logs_startup.png: Shows the lean python:3.12.3-slim non-root (appuser) Docker image building with .dockerignore and booting Uvicorn inside the container with the Champion model loaded.
+d3_docker_container_predict.png, d4_docker_container_test_client.png & d5_docker_container_request_logs.png: Proves the containerized FastAPI backend serves valid /predict requests and passes all test_client.py checks identically to local execution—confirming it is ready for Amazon EC2 deployment in Milestone 3.
